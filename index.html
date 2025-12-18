@@ -1,0 +1,568 @@
+<!doctype html>
+<html lang="zh-Hant">
+
+<head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Web 2D Boxing (Hand Camera) - Final</title>
+    <style>
+        body {
+            margin: 0;
+            background: #111;
+            color: #fff;
+            font-family: system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans TC", sans-serif;
+        }
+
+        #wrap {
+            display: flex;
+            gap: 14px;
+            padding: 12px;
+            align-items: flex-start;
+        }
+
+        /* 左邊：鏡頭小、遊戲大 */
+        .leftCol {
+            display: flex;
+            flex-direction: column;
+            gap: 10px;
+        }
+
+        #video {
+            display: none;
+        }
+
+        #gameWrap {
+            position: relative;
+            width: 960px;
+            /* ✅ 遊戲區放大 */
+            max-width: calc(100vw - 320px);
+        }
+
+        #game {
+            width: 100%;
+            height: auto;
+            border-radius: 12px;
+            background: #000;
+            display: block;
+        }
+
+        /* 遊戲覆蓋層：勝利/提示 */
+        #overlay {
+            position: absolute;
+            inset: 0;
+            display: none;
+            align-items: center;
+            justify-content: center;
+            text-align: center;
+            padding: 24px;
+            border-radius: 12px;
+            background: rgba(0, 0, 0, .55);
+            backdrop-filter: blur(4px);
+        }
+
+        #overlay .card {
+            max-width: 560px;
+            width: 100%;
+            border-radius: 18px;
+            background: rgba(20, 20, 20, .85);
+            border: 1px solid rgba(255, 255, 255, .12);
+            box-shadow: 0 16px 40px rgba(0, 0, 0, .35);
+            padding: 18px 18px 14px;
+        }
+
+        #overlay h2 {
+            margin: 0 0 8px;
+            font-size: 28px;
+        }
+
+        #overlay p {
+            margin: 0 0 14px;
+            line-height: 1.6;
+            opacity: .92;
+        }
+
+        #overlay .affirm {
+            margin: 10px 0 16px;
+            padding: 10px 12px;
+            border-radius: 12px;
+            background: rgba(120, 255, 170, .12);
+            border: 1px solid rgba(120, 255, 170, .25);
+            font-size: 15px;
+            line-height: 1.6;
+        }
+
+        .btn {
+            appearance: none;
+            border: none;
+            background: #fff;
+            color: #111;
+            font-weight: 700;
+            padding: 10px 14px;
+            border-radius: 999px;
+            cursor: pointer;
+        }
+
+        .btn:active {
+            transform: translateY(1px);
+        }
+
+        /* 右邊狀態面板 */
+        .panel {
+            min-width: 260px;
+            max-width: 320px;
+            border-radius: 12px;
+            background: rgba(255, 255, 255, .06);
+            border: 1px solid rgba(255, 255, 255, .10);
+            padding: 12px 12px 10px;
+        }
+
+        .panel h3 {
+            margin: 4px 0 10px;
+        }
+
+        .row {
+            display: flex;
+            justify-content: space-between;
+            margin: 6px 0;
+        }
+
+        .muted {
+            opacity: .8;
+            font-size: 14px;
+            line-height: 1.5;
+        }
+
+        .bar {
+            height: 12px;
+            background: #333;
+            border-radius: 999px;
+            overflow: hidden;
+            margin: 8px 0 10px;
+        }
+
+        .bar>div {
+            height: 100%;
+            background: #5f5;
+            width: 100%;
+            transition: width .12s linear;
+        }
+
+        /* 小螢幕時自動上下排 */
+        @media (max-width: 1024px) {
+            #wrap {
+                flex-direction: column;
+            }
+
+            #gameWrap {
+                width: 100%;
+                max-width: 100%;
+            }
+
+            #video {
+                width: 220px;
+                height: 165px;
+            }
+
+            .panel {
+                max-width: 100%;
+            }
+        }
+    </style>
+
+    <!-- MediaPipe Hands -->
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js"></script>
+</head>
+
+<body>
+    <div id="wrap">
+        <div class="leftCol">
+            <video id="video" autoplay playsinline muted></video>
+
+            <div id="gameWrap">
+                <!-- ✅ canvas 實際解析度，保持足夠大（渲染更細） -->
+                <canvas id="game" width="960" height="540"></canvas>
+
+                <div id="overlay">
+                    <div class="card">
+                        <h2 id="resultTitle">勝利！</h2>
+                        <p id="resultText">你完成了 60 秒挑戰。</p>
+                        <div class="affirm" id="affirmText">
+                            你很有毅力，也很專注。<br />你正在把力量收回到自己身上。
+                        </div>
+                        <button class="btn" id="restartBtn">重新開始</button>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <div class="panel">
+            <h3>狀態</h3>
+
+            <div class="row"><span>倒數</span><b><span id="timeLeft">60</span>s</b></div>
+            <div class="row"><span>Hit</span><b><span id="hit">0</span></b></div>
+
+            <div style="margin-top:10px;">Enemy HP</div>
+            <div class="bar">
+                <div id="hpbar"></div>
+            </div>
+
+            <button class="btn" id="restartBtn2" style="width:100%; margin-top:8px;">
+                重新開始
+            </button>
+
+            <p class="muted" style="margin-top:10px;">
+                出拳判定：拳頭點高速移動 + 冷卻時間。<br />
+                提示：鏡頭對著上半身、手在胸前高度最穩。
+            </p>
+        </div>
+    </div>
+
+    <script>
+        (() => {
+            const video = document.getElementById('video');
+            const canvas = document.getElementById('game');
+            const ctx = canvas.getContext('2d');
+
+            const hitEl = document.getElementById('hit');
+            const hpbar = document.getElementById('hpbar');
+            const timeEl = document.getElementById('timeLeft');
+
+            const overlay = document.getElementById('overlay');
+            const resultTitle = document.getElementById('resultTitle');
+            const resultText = document.getElementById('resultText');
+            const affirmText = document.getElementById('affirmText');
+            const restartBtn = document.getElementById('restartBtn');
+            const restartBtn2 = document.getElementById('restartBtn2');
+
+            // ====== 可調參數 ======
+            const ROUND_SECONDS = 60;
+
+            const PUNCH_SPEED = 1.2;      // 出拳速度門檻（越大越不敏感）
+            const PUNCH_COOLDOWN = 220;   // ms 冷卻
+            const DAMAGE = 6;             // 每拳扣血
+            const KNOCKBACK = 14;         // 擊退量（速度注入）
+            const SPRING = 0.08;          // 拉回中心的力量
+            const DAMP = 0.82;            // 阻尼
+
+            // 拳頭大小（圖會用 r * SCALE）
+            const FIST_R = 18;
+            const FIST_SCALE = 4.0;
+
+            // 左右拳邊界留白（避免跨中線）
+            const SIDE_GAP = 12;
+
+            // ====== 圖片資源 ======
+            const bgImg = new Image();
+            bgImg.src = "assets/bg.png";
+
+            const sandbagImg = new Image();
+            sandbagImg.src = "assets/sandbag.png";
+
+            const fistLeftImg = new Image();
+            fistLeftImg.src = "assets/fist_left.png";
+
+            const fistRightImg = new Image();
+            fistRightImg.src = "assets/fist_right.png";
+
+            // ====== 遊戲狀態 ======
+            let hits = 0;
+            let gameOver = false;
+
+            // 倒數
+            let roundStartAt = 0;
+            let timeLeft = ROUND_SECONDS;
+
+            // 對手（沙包 hitbox）
+            const enemy = {
+                x: 0, y: 120, w: 170, h: 250,
+                hp: 100,
+                baseX: 0,
+                vx: 0
+            };
+
+            // 雙拳資料
+            const fists = {
+                left: {
+                    side: "left",
+                    x: canvas.width * 0.25,
+                    y: canvas.height * 0.70,
+                    r: FIST_R,
+                    img: fistLeftImg,
+                    last: { x: 0, y: 0, t: performance.now() }
+                },
+                right: {
+                    side: "right",
+                    x: canvas.width * 0.75,
+                    y: canvas.height * 0.70,
+                    r: FIST_R,
+                    img: fistRightImg,
+                    last: { x: 0, y: 0, t: performance.now() }
+                }
+            };
+
+            let lastPunchAt = 0;
+
+            // ====== 工具 ======
+            function clamp(v, a, b) { return Math.max(a, Math.min(v, b)); }
+
+            // 將拳頭限制在左右半邊 + 上下邊界
+            function clampFistToSide(fist) {
+                const mid = canvas.width / 2;
+
+                if (fist.side === "left") {
+                    fist.x = clamp(fist.x, 0, mid - SIDE_GAP);
+                } else {
+                    fist.x = clamp(fist.x, mid + SIDE_GAP, canvas.width);
+                }
+                fist.y = clamp(fist.y, 0, canvas.height);
+            }
+
+            // AABB vs circle
+            function circleRectHit(cx, cy, r, rx, ry, rw, rh) {
+                const nx = Math.max(rx, Math.min(cx, rx + rw));
+                const ny = Math.max(ry, Math.min(cy, ry + rh));
+                const dx = cx - nx;
+                const dy = cy - ny;
+                return (dx * dx + dy * dy) <= r * r;
+            }
+
+            function initEnemy() {
+                enemy.baseX = canvas.width / 2 - enemy.w / 2;
+                enemy.x = enemy.baseX;
+                enemy.vx = 0;
+            }
+
+            function updateUI() {
+                hitEl.textContent = hits;
+                hpbar.style.width = Math.max(0, enemy.hp) + "%";
+                timeEl.textContent = String(Math.max(0, Math.ceil(timeLeft)));
+            }
+
+            function showWin() {
+                gameOver = true;
+                overlay.style.display = "flex";
+                resultTitle.textContent = "勝利！";
+                resultText.textContent = "你完成了 60 秒挑戰，最後一刻也沒有放棄。";
+                affirmText.innerHTML =
+                    "你做得到，而且你剛剛已經證明了。<br/>專注、穩定、向前——這就是你的力量。";
+            }
+
+            function hideOverlay() {
+                overlay.style.display = "none";
+            }
+
+            function resetGame() {
+                hits = 0;
+                enemy.hp = 100;
+                initEnemy();
+
+                // 重置拳頭位置/速度記錄
+                fists.left.x = canvas.width * 0.25;
+                fists.left.y = canvas.height * 0.70;
+                fists.right.x = canvas.width * 0.75;
+                fists.right.y = canvas.height * 0.70;
+
+                const now = performance.now();
+                fists.left.last = { x: fists.left.x, y: fists.left.y, t: now };
+                fists.right.last = { x: fists.right.x, y: fists.right.y, t: now };
+
+                lastPunchAt = 0;
+
+                // 倒數重置
+                roundStartAt = performance.now();
+                timeLeft = ROUND_SECONDS;
+
+                gameOver = false;
+                hideOverlay();
+                updateUI();
+            }
+
+            // ====== 繪圖 ======
+            function drawBackground() {
+                if (bgImg.complete && bgImg.naturalWidth > 0) {
+                    ctx.drawImage(bgImg, 0, 0, canvas.width, canvas.height);
+                } else {
+                    // fallback
+                    ctx.fillStyle = "#0b0b0b";
+                    ctx.fillRect(0, 0, canvas.width, canvas.height);
+                }
+            }
+
+            function drawSandbag() {
+                if (sandbagImg.complete && sandbagImg.naturalWidth > 0) {
+                    ctx.drawImage(sandbagImg, enemy.x, enemy.y, enemy.w, enemy.h);
+                } else {
+                    ctx.fillStyle = enemy.hp > 0 ? "#b44" : "#444";
+                    ctx.fillRect(enemy.x, enemy.y, enemy.w, enemy.h);
+                }
+            }
+
+            function drawFist(f) {
+                const size = f.r * FIST_SCALE;
+                const x = f.x - size / 2;
+                const y = f.y - size / 2;
+
+                if (f.img.complete && f.img.naturalWidth > 0) {
+                    ctx.drawImage(f.img, x, y, size, size);
+                } else {
+                    ctx.beginPath();
+                    ctx.arc(f.x, f.y, f.r, 0, Math.PI * 2);
+                    ctx.fillStyle = (f.side === "left") ? "#4af" : "#7cf";
+                    ctx.fill();
+                }
+            }
+
+            function drawHud() {
+                // HP 文字（Canvas 不鏡像，文字正常）
+                ctx.fillStyle = "#fff";
+                ctx.font = "18px system-ui";
+                ctx.textAlign = "center";
+                ctx.fillText(`HP ${Math.max(0, enemy.hp)}`, enemy.x + enemy.w / 2, enemy.y - 14);
+
+                // 中線提示（可關）
+                ctx.globalAlpha = 0.15;
+                ctx.fillRect(canvas.width / 2 - 1, 0, 2, canvas.height);
+                ctx.globalAlpha = 1;
+
+                // 倒數（畫在右上角）
+                ctx.textAlign = "right";
+                ctx.font = "20px system-ui";
+                ctx.fillText(`⏱ ${Math.max(0, Math.ceil(timeLeft))}s`, canvas.width - 16, 30);
+                ctx.textAlign = "left";
+            }
+
+            // ====== 主迴圈 ======
+            function tick() {
+                // 更新倒數
+                const now = performance.now();
+                if (!gameOver) {
+                    const elapsed = (now - roundStartAt) / 1000;
+                    timeLeft = ROUND_SECONDS - elapsed;
+
+                    if (timeLeft <= 0) {
+                        timeLeft = 0;
+                        // ✅ 時間到：血量歸零 → 勝利
+                        enemy.hp = 0;
+                        updateUI();
+                        showWin();
+                    }
+                }
+
+                // 物理：沙包回中心
+                if (!gameOver) {
+                    const ax = (enemy.baseX - enemy.x) * SPRING;
+                    enemy.vx = (enemy.vx + ax) * DAMP;
+                    enemy.x += enemy.vx;
+                    enemy.x = clamp(enemy.x, 0, canvas.width - enemy.w);
+                }
+
+                // 繪製
+                ctx.clearRect(0, 0, canvas.width, canvas.height);
+                drawBackground();
+                drawSandbag();
+                drawHud();
+                drawFist(fists.left);
+                drawFist(fists.right);
+
+                requestAnimationFrame(tick);
+            }
+
+            // ====== MediaPipe Hands ======
+            const hands = new Hands({
+                locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`
+            });
+
+            hands.setOptions({
+                maxNumHands: 2,              // ✅ 兩手
+                modelComplexity: 1,
+                minDetectionConfidence: 0.6,
+                minTrackingConfidence: 0.6
+            });
+
+            hands.onResults((results) => {
+                if (gameOver) return;
+                if (!results.multiHandLandmarks || results.multiHandLandmarks.length === 0) return;
+
+                for (let i = 0; i < results.multiHandLandmarks.length; i++) {
+                    const lm = results.multiHandLandmarks[i];
+                    const handedness = results.multiHandedness?.[i]?.label; // "Left" / "Right"
+
+                    // 自拍鏡像下：左右交換更直覺
+                    // MediaPipe 的 Left/Right 是「畫面中的手」，而你 video 又鏡像，所以通常需要交換：
+                    const f = (handedness === "Left") ? fists.right : fists.left;
+
+                    const p = lm[9]; // 中指根部當拳頭點
+                    f.x = (1 - p.x) * canvas.width;
+                    f.y = p.y * canvas.height;
+
+                    clampFistToSide(f);
+
+                    // 出拳判定
+                    const now = performance.now();
+                    const dt = Math.max(1, now - f.last.t);
+                    const dx = f.x - f.last.x;
+                    const dy = f.y - f.last.y;
+                    const v = Math.hypot(dx, dy) / dt;
+
+                    const canPunch = (now - lastPunchAt) > PUNCH_COOLDOWN;
+
+                    // 左拳往右、右拳往左（自然交互）
+                    const towardEnemy =
+                        (f.side === "left" && dx > 0) ||
+                        (f.side === "right" && dx < 0);
+
+                    if (enemy.hp > 0 && canPunch && towardEnemy && v > PUNCH_SPEED) {
+                        const hit = circleRectHit(f.x, f.y, f.r, enemy.x, enemy.y, enemy.w, enemy.h);
+                        if (hit) {
+                            hits += 1;
+                            enemy.hp -= DAMAGE;
+
+                            // 擊退注入到速度，讓回彈更自然
+                            enemy.vx += (f.side === "left") ? +KNOCKBACK : -KNOCKBACK;
+
+                            lastPunchAt = now;
+                            updateUI();
+
+                            if (enemy.hp <= 0) {
+                                enemy.hp = 0;
+                                updateUI();
+                                showWin();
+                            }
+                        }
+                    }
+
+                    f.last = { x: f.x, y: f.y, t: now };
+                }
+            });
+
+            // ====== 開鏡頭 ======
+            async function startCam() {
+                const stream = await navigator.mediaDevices.getUserMedia({
+                    video: { facingMode: "user", width: 640, height: 480 },
+                    audio: false
+                });
+                video.srcObject = stream;
+
+                const camera = new Camera(video, {
+                    onFrame: async () => { await hands.send({ image: video }); },
+                    width: 640,
+                    height: 480
+                });
+                camera.start();
+            }
+
+            // ====== 綁定按鈕 ======
+            restartBtn.addEventListener("click", resetGame);
+            restartBtn2.addEventListener("click", resetGame);
+
+            // ====== 啟動 ======
+            initEnemy();
+            resetGame();
+            startCam();
+            requestAnimationFrame(tick);
+        })();
+    </script>
+</body>
+
+</html>
